@@ -1,163 +1,214 @@
 # Event-Driven Payment Engine
 
-Motor de processamento de pagamentos assíncrono de alta performance desenvolvido em **Java 21**, **Spring Boot 3.3**, **Apache Kafka (Redpanda)**, **PostgreSQL** e **Docker**.
+Demonstração tangível de um motor de pagamentos assíncrono em **Java 21 + Spring Boot**, com **PostgreSQL**, **Kafka/Redpanda**, **transactional outbox**, **idempotência**, **antifraude explicável**, **retries duráveis**, **DLQ com reprocessamento auditado** e uma **console operacional estática** para explorar os cenários.
 
-Projetado para cenários de alta concorrência e missão crítica (e-commerces e fintechs), o motor implementa **ingestão assíncrona não bloqueante**, **garantia estrita de idempotência**, **motor de regras antifraude**, **tolerância a falhas com retries exponenciais** e roteamento para **Dead Letter Queue (DLQ)**. Inclui um **Dashboard Interativo** com simulador de carga e gerador de massa de testes em 1 clique.
+> **Escopo honesto:** este é um projeto de portfólio/demonstração com dados sintéticos. O gateway de pagamento é simulado e nenhuma adquirente, banco ou cliente real é acessado. A console em `frontend/` também é uma demonstração interativa local, sem backend conectado. O backend local, quando executado com Docker Compose, usa PostgreSQL e Redpanda reais no ambiente de desenvolvimento.
 
----
+## Problema que o projeto demonstra
 
-## Arquitetura do Sistema
+Em um checkout, repetir uma requisição não pode gerar duas cobranças; uma falha temporária do gateway não pode apagar o pagamento; e a equipe de operação precisa conseguir explicar por que um pagamento foi aprovado, rejeitado ou enviado para investigação.
+
+O projeto organiza esse fluxo em etapas observáveis:
+
+1. A API recebe o pagamento com `Idempotency-Key`.
+2. Pagamento, registro de idempotência e evento da outbox são gravados na mesma transação.
+3. Um relay publica o evento no tópico `payments.v1`.
+4. O consumidor aplica antifraude explicável e chama o gateway sintético.
+5. Timeout gera retry durável com backoff; ao esgotar as tentativas, o pagamento vai para a DLQ.
+6. Um operador pode consultar a DLQ e solicitar reprocessamento informando ator e motivo.
+7. A reconciliação operacional resume estados, valor aprovado, DLQ, outbox e pagamentos parados.
+
+## Para quem é
+
+- **Engenharia backend:** idempotência, outbox, máquina de estados, consumo at-least-once e tratamento de falhas.
+- **Operação financeira:** consulta de status, motivos de decisão, DLQ, replay auditado e resumo de reconciliação interna.
+- **Produto/demonstração:** cenários reproduzíveis de aprovação, antifraude, saldo insuficiente, timeout, duplicidade e rajada.
+
+## Console operacional
+
+A pasta [`frontend/`](frontend/) contém uma interface estática, sem chaves de API e sem dependências pagas, preparada para publicação futura em hospedagem estática como a Vercel. Ela usa dados sintéticos no navegador e **não** está conectada ao backend Java.
+
+### Visão geral
+
+![Visão geral da console operacional](docs/images/01-visao-geral.png)
+
+### Detalhe e timeline do pagamento
+
+![Detalhe de um pagamento e sua timeline](docs/images/02-detalhe-pagamento.png)
+
+### Antifraude e idempotência
+
+![Cenários de antifraude e idempotência](docs/images/03-antifraude-idempotencia.png)
+
+### DLQ, reprocessamento e reconciliação
+
+![DLQ, reprocessamento auditado e reconciliação](docs/images/04-dlq-reconciliacao.png)
+
+## Arquitetura
 
 ```mermaid
-flowchart TD
-    Client(["Cliente / Dashboard Web"]) -->|"POST /api/v1/payments (Header: Idempotency-Key)"| Ingestion["API de Ingestão (Spring Boot 3)"]
-    
-    subgraph Core ["Motor de Pagamentos"]
-        Ingestion -->|"Verifica Chave"| IdempDB[("Idempotency Store (PostgreSQL)")]
-        Ingestion -->|"Persiste Status PROCESSING"| DB[("Payments DB (PostgreSQL)")]
-        Ingestion -->|"Publica Evento (10ms)"| KafkaTopic["Kafka Topic: payments.v1"]
-        Ingestion -.->|"HTTP 202 Accepted"| Client
-        
-        KafkaTopic -->|"Consumo Assíncrono"| Consumer["Payment Kafka Consumer"]
-        
-        Consumer -->|"Motor de Regras"| Rules{"Validação de Negócio"}
-        Rules -->|"Valor > R$ 5.000"| Antifraud["REJECTED_ANTIFRAUD"]
-        Rules -->|"Saldo / Limite"| Insufficient["REJECTED_INSUFFICIENT"]
-        Rules -->|"Transação Válida"| Approved["APPROVED"]
-        
-        Rules -->|"Falha Transitória no Gateway"| RetryLogic["Retry com Backoff Exponencial (3x)"]
-        RetryLogic -->|"Limite Esgotado"| DLQ["Kafka Topic: payments.dlq & dlq_records"]
-    end
-    
-    Approved --> DB
-    Antifraud --> DB
-    Insufficient --> DB
-    DLQ --> DB
+flowchart LR
+    Client[Cliente / console] -->|POST /api/v1/payments<br/>Idempotency-Key| API[Spring Boot API]
+    API -->|mesma transação| DB[(PostgreSQL)]
+    DB --> Outbox[Transactional outbox]
+    Outbox --> Relay[Outbox relay]
+    Relay --> Kafka[(Kafka / Redpanda<br/>payments.v1)]
+    Kafka --> Consumer[Payment consumer]
+    Consumer --> Antifraud[Antifraude explicável]
+    Antifraud --> Gateway[Gateway sintético]
+    Gateway -->|aprovado / recusado| DB
+    Gateway -->|timeout| Retry[Retry durável na outbox]
+    Retry --> Relay
+    Gateway -->|tentativas esgotadas| DLQ[(DLQ + dlq_records)]
+    Operator[Operador] -->|replay com ator e motivo| API
+    API --> Reconciliation[Resumo de reconciliação]
 ```
 
----
+### Decisões principais
 
-## Principais Recursos e Diferenciais
+- **Transactional outbox:** evita perder o evento entre gravar no banco e publicar no Kafka.
+- **Entrega at-least-once:** eventos podem ser repetidos; o consumidor ignora duplicidades em estados terminais e a máquina de estados bloqueia transições inválidas.
+- **Idempotência com fingerprint:** repetir a mesma chave com os mesmos dados retorna o pagamento original; reutilizar a chave com dados diferentes retorna conflito.
+- **Retry fora da memória:** novas tentativas são agendadas na outbox com backoff, sem bloquear a partição com `sleep` e sem depender de um mapa em memória.
+- **Antifraude explicável:** regras determinísticas retornam código e explicação, como `AMOUNT_ABOVE_LIMIT` e `VELOCITY_LIMIT`.
+- **DLQ auditável:** o registro guarda motivo, payload mascarado, tentativas, status e dados do último replay.
+- **Acesso por papel:** chave de cliente para operações comuns e chave de operador para DLQ, reconciliação, simulações, Swagger e métricas. Sem chaves configuradas, a API falha fechada, exceto na demonstração local explicitamente habilitada.
+- **Observabilidade:** correlation ID, logs sem payload bruto de DLQ, health check e métricas Micrometer/Prometheus.
 
-- **Ingestão Assíncrona Não Bloqueante (`HTTP 202 Accepted`):** A requisição é validada, gravada e despachada para o cluster Kafka em milissegundos, desacoplando o cliente do processamento da adquirente.
-- **Controle Rígido de Idempotência:** Utiliza cabeçalho `Idempotency-Key` com índice único no banco de dados. Requisições repetidas retornam instantaneamente a transação original sem duplicar cobranças nem republicar eventos.
-- **Resiliência e Dead Letter Queue (DLQ):** Em caso de falhas transitórias (timeouts de gateway), a mensagem é retentada até 3 vezes com intervalo exponencial. Persistindo a falha, o evento é encaminhado para o tópico `payments.dlq` com payload retido para auditoria.
-- **Segurança e Privacidade (PCI-DSS & LGPD):** Nenhum dado sensível de cartão é armazenado na íntegra. Números de cartão são mascarados (`**** **** **** 1234`) antes de qualquer persistência ou emissão de logs.
-- **Dashboard Web & Gerador de Massa de Testes Embutido:** Interface visual servida pelo próprio back-end com métricas em tempo real (KPIs) e botões de simulação de cenários em 1 clique (Aprovação, Fraude, Saldo Insuficiente, Timeout/DLQ, Idempotência e Rajada Concorrente).
-- **Consumo Otimizado de Recursos (< 800 MB RAM):** Utiliza **Redpanda** (implementação de Kafka em C++ sem Zookeeper) e **PostgreSQL Alpine**, permitindo execução leve em qualquer máquina de desenvolvimento.
+## Como rodar o backend localmente
 
----
+Pré-requisitos: Docker e Docker Compose.
 
-## Tecnologias Utilizadas
-
-- **Linguagem:** Java 21 (Records, Pattern Matching, Virtual Threads Ready)
-- **Framework:** Spring Boot 3.3.4 (Spring Data JPA, Spring Kafka, Spring Validation, Actuator)
-- **Mensageria:** Apache Kafka / Redpanda (v24.2)
-- **Banco de Dados:** PostgreSQL 16 Alpine
-- **Documentação da API:** OpenAPI 3 / Swagger UI
-- **Containerização:** Docker & Docker Compose (Multi-stage build com usuário não-root)
-
----
-
-## Como Executar Localmente
-
-### Pré-requisito
-- Docker e Docker Compose instalados.
-
-### 1. Clonar o repositório
 ```bash
 git clone https://github.com/luciojr-dev/event-driven-payment-engine.git
 cd event-driven-payment-engine
+docker compose up --build
 ```
 
-### 2. Subir o ecossistema completo
-Execute o comando abaixo na raiz do projeto:
+Serviços locais:
+
+- API e dashboard embutido: `http://localhost:8080/`
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- Health: `http://localhost:8080/actuator/health`
+- PostgreSQL: porta `5432`
+- Redpanda/Kafka: porta `9092`
+
+O Compose habilita, **somente para demonstração local**, acesso sem chave e os cenários sintéticos. Não reutilize essa configuração em ambiente compartilhado ou público. Fora do Compose, configure `PAYMENT_API_KEY` e `PAYMENT_OPERATOR_KEY`, mantenha `PAYMENT_ALLOW_UNAUTHENTICATED=false` e desabilite `PAYMENT_SIMULATION_ENABLED` se os presets não forem necessários.
+
+## Como rodar o frontend estático
+
+Não é necessário instalar dependências. Sirva a pasta `frontend/` com qualquer servidor estático local, por exemplo:
+
 ```bash
-docker compose up -d
+python3 -m http.server 3000 --directory frontend
 ```
 
-O Docker Compose irá inicializar automaticamente:
-1. `payment_postgres` (PostgreSQL na porta `5432`);
-2. `payment_kafka` (Redpanda/Kafka na porta `9092`);
-3. `payment_engine` (Aplicação Java 21 Spring Boot na porta `8080`).
+Depois abra `http://localhost:3000`. A interface continuará sendo uma simulação com dados sintéticos; ela não chama a API Java.
 
----
+## Exemplos da API
 
-## Interfaces e Acesso
+### Criar pagamento
 
-- **Dashboard & Simulador Interativo:** [http://localhost:8080/](http://localhost:8080/)
-- **Documentação Interativa Swagger UI:** [http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
-- **Healthcheck & Métricas do Actuator:** [http://localhost:8080/actuator/health](http://localhost:8080/actuator/health)
+Use apenas cartão sintético de teste. Em um sistema real, dados de cartão devem ser tokenizados pelo provedor e não trafegar diretamente por esta API.
 
----
-
-## Exemplos de Uso da API via cURL
-
-### 1. Submeter Pagamento (Sucesso)
 ```bash
-curl -X POST http://localhost:8080/api/v1/payments \
+curl -i -X POST http://localhost:8080/api/v1/payments \
   -H "Content-Type: application/json" \
-  -H "Idempotency-Key: pay_req_1001" \
+  -H "Idempotency-Key: demo-payment-0001" \
   -d '{
-    "customer_id": "cust_12345",
+    "customer_id": "cust_demo_001",
     "amount": 189.90,
     "currency": "BRL",
     "payment_method": "CREDIT_CARD",
     "card": {
-      "holder_name": "LUCIO JUNIOR",
-      "cardNumber": "4532117890123456",
-      "expirationDate": "12/28",
-      "cvv": "888"
+      "holder_name": "CLIENTE DEMONSTRACAO",
+      "card_number": "4111111111111111",
+      "expiration_date": "12/30",
+      "cvv": "123"
     }
   }'
 ```
-*Retorno (HTTP 202 Accepted):*
-```json
-{
-  "paymentId": "pay_a1b2c3d4e5f60718",
-  "status": "PROCESSING",
-  "amount": 189.90,
-  "currency": "BRL",
-  "maskedCard": "**** **** **** 3456",
-  "message": "Pagamento aceito e enfileirado para processamento assíncrono via Kafka."
-}
-```
 
-### 2. Consultar Status do Pagamento
+Resposta esperada: `HTTP 202 Accepted`, com `paymentId` e status inicial `PROCESSING`.
+
+### Consultar pagamento
+
 ```bash
-curl http://localhost:8080/api/v1/payments/pay_a1b2c3d4e5f60718
-```
-*Retorno após o processamento da fila:*
-```json
-{
-  "paymentId": "pay_a1b2c3d4e5f60718",
-  "status": "APPROVED",
-  "statusReason": "Transação autorizada com sucesso pela adquirente.",
-  "retryCount": 0
-}
+curl http://localhost:8080/api/v1/payments/{paymentId}
 ```
 
-### 3. Testar Cenário de Timeout e Dead Letter Queue (DLQ)
-Valores com `999.99` acionam o teste de instabilidade transitória:
+### Listar pagamentos
+
 ```bash
-curl -X POST http://localhost:8080/api/v1/payments/simulate/preset/timeout-dlq
+curl "http://localhost:8080/api/v1/payments?status=APPROVED&page=0&size=20"
 ```
-*A aplicação tentará o processamento 3 vezes e, em seguida, encaminhará o evento para o tópico `payments.dlq` com status `FAILED_SENT_TO_DLQ`.*
 
----
+### Consultar DLQ e reconciliação
 
-## Testes Automatizados
+Estes endpoints exigem papel de operador fora da demonstração local:
 
-Para rodar a suíte de testes unitários:
+```bash
+curl http://localhost:8080/api/v1/payments/dlq
+curl http://localhost:8080/api/v1/payments/reconciliation/summary
+```
+
+### Reprocessar um item da DLQ
+
+```bash
+curl -i -X POST http://localhost:8080/api/v1/payments/dlq/{recordId}/replay \
+  -H "Content-Type: application/json" \
+  -d '{
+    "actor": "operador.demo",
+    "reason": "Causa temporária investigada; novo ciclo autorizado"
+  }'
+```
+
+## Cenários de demonstração
+
+Com a simulação habilitada no ambiente local:
+
+| Cenário | Como disparar | Resultado esperado |
+|---|---|---|
+| Aprovação | `POST /api/v1/payments/simulate/preset/approve` | Pagamento segue para `APPROVED` pelo gateway sintético |
+| Antifraude | `POST /api/v1/payments/simulate/preset/antifraud` | `REJECTED_ANTIFRAUD`, código `AMOUNT_ABOVE_LIMIT` |
+| Saldo insuficiente | `POST /api/v1/payments/simulate/preset/insufficient-funds` | `REJECTED_INSUFFICIENT_FUNDS` |
+| Timeout e DLQ | `POST /api/v1/payments/simulate/preset/timeout-dlq` | Retries duráveis e, ao esgotar, `FAILED_SENT_TO_DLQ` |
+| Idempotência | `POST /api/v1/payments/simulate/preset/idempotent-repeat` | Duas chamadas, um único `paymentId` |
+| Rajada | `POST /api/v1/payments/simulate/burst/10` | Até 50 pagamentos sintéticos registrados para processamento assíncrono |
+
+Na console estática, os mesmos cenários são simulados no navegador para facilitar a revisão visual sem subir a infraestrutura.
+
+## Testes
+
 ```bash
 mvn test
 ```
 
----
+A suíte unitária cobre criação com outbox, repetição idempotente, conflito de chave, cartão inválido, antifraude, timeout sintético, duplicidade em estado terminal e replay auditado da DLQ. O workflow de CI executa `mvn -B test` em push e pull request.
+
+## Limitações honestas
+
+- O gateway é sintético; não há adquirente, Pix real, boleto real, liquidação ou movimentação de dinheiro.
+- Antifraude é baseada em regras simples de valor e velocidade; não é um modelo de risco de produção.
+- A autenticação por chave de API é um controle proporcional para demonstração. Produção exigiria identidade, autorização, rotação de segredos, rate limiting e controles adicionais.
+- A reconciliação resume o banco interno; não concilia com extrato bancário ou relatório de adquirente.
+- O schema ainda pode ser criado/atualizado pelo Hibernate na demonstração. Produção deve usar migrações versionadas e `ddl-auto=validate`.
+- A outbox garante publicação posterior, mas a entrega continua at-least-once; consumidores precisam permanecer idempotentes.
+- A console em `frontend/` não está conectada ao backend e não representa telemetria ao vivo.
+- Não há alegação de conformidade PCI DSS, LGPD, escala, latência ou uso por clientes reais.
+
+## Roteiro rápido de demonstração
+
+1. Abra a visão geral e explique que os dados são sintéticos.
+2. Execute aprovação e abra o detalhe/timeline.
+3. Execute antifraude e mostre código e explicação da decisão.
+4. Execute idempotência duas vezes com a mesma chave e confirme um único pagamento.
+5. Execute timeout, acompanhe retries e a chegada à DLQ.
+6. Solicite replay informando ator e motivo.
+7. Consulte a reconciliação e diferencie resumo interno de conciliação bancária real.
+8. Mostre a arquitetura e aponte onde outbox, Kafka, antifraude e gateway sintético entram.
 
 ## Autor
 
 **Lucio Junior**  
-Desenvolvedor Back-end (Java & Python) | AI Engineering & Sistemas Multi-Agentes  
-LinkedIn: [linkedin.com/in/lucio-dev](https://linkedin.com/in/lucio-dev)  
-E-mail: [luciojr2110@gmail.com](mailto:luciojr2110@gmail.com)
+GitHub: [luciojr-dev](https://github.com/luciojr-dev)

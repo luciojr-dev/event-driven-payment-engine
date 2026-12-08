@@ -5,12 +5,14 @@ spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/payments_db}
     username: ${SPRING_DATASOURCE_USERNAME:payment_user}
-    password: ${SPRING_DATASOURCE_PASSWORD:payment_pass_local}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
     driver-class-name: org.postgresql.Driver
 
   jpa:
     hibernate:
-      ddl-auto: update
+      # Conveniente para demonstração. Produção deve usar migrações versionadas
+      # (Flyway/Liquibase) e ddl-auto=validate.
+      ddl-auto: ${JPA_DDL_AUTO:update}
     show-sql: false
     properties:
       hibernate:
@@ -19,16 +21,57 @@ spring:
   kafka:
     bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
+      acks: all
+      retries: 3
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
     consumer:
       group-id: payment-engine-group
       auto-offset-reset: earliest
+      enable-auto-commit: false
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record
 
 server:
-  port: 8080
+  port: ${PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: never
+  metrics:
+    tags:
+      application: event-driven-payment-engine
+
+payment:
+  security:
+    api-key: ${PAYMENT_API_KEY:}
+    operator-key: ${PAYMENT_OPERATOR_KEY:}
+    # true somente na demonstração local via Docker Compose.
+    allow-unauthenticated: ${PAYMENT_ALLOW_UNAUTHENTICATED:false}
+  simulation:
+    enabled: ${PAYMENT_SIMULATION_ENABLED:false}
+  antifraud:
+    amount-limit: ${PAYMENT_ANTIFRAUD_AMOUNT_LIMIT:5000.00}
+    velocity-limit: ${PAYMENT_ANTIFRAUD_VELOCITY_LIMIT:5}
+    velocity-window: ${PAYMENT_ANTIFRAUD_VELOCITY_WINDOW:PT10M}
+  outbox:
+    relay-enabled: ${PAYMENT_OUTBOX_RELAY_ENABLED:true}
+    relay-delay: ${PAYMENT_OUTBOX_RELAY_DELAY:PT1S}
+    batch-size: ${PAYMENT_OUTBOX_BATCH_SIZE:50}
+    max-attempts: ${PAYMENT_OUTBOX_MAX_ATTEMPTS:10}
+    initial-backoff: ${PAYMENT_OUTBOX_INITIAL_BACKOFF:PT1S}
+  cors:
+    allowed-origins: ${PAYMENT_CORS_ALLOWED_ORIGINS:http://localhost:8080,http://localhost:3000}
 
 springdoc:
   api-docs:

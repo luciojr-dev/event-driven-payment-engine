@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Console operacional demonstrativo do Event-Driven Payment Engine — simulação interativa com dados sintéticos, sem backend conectado.">
+<title>Payment Engine — Console operacional (demonstração)</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">PE</div>
+      <div>
+        <p class="brand-name">Payment Engine</p>
+        <p class="brand-sub">Console operacional</p>
+      </div>
+    </div>
+    <p class="demo-badge">Demonstração interativa<br><span>Dados sintéticos · sem backend conectado</span></p>
+    <nav aria-label="Navegação principal">
+      <ul class="nav" id="nav">
+        <li><a href="#visao-geral" data-route="visao-geral">Visão geral</a></li>
+        <li><a href="#novo-pagamento" data-route="novo-pagamento">Novo pagamento</a></li>
+        <li><a href="#detalhe" data-route="detalhe">Detalhe e timeline</a></li>
+        <li><a href="#antifraude-idempotencia" data-route="antifraude-idempotencia">Antifraude e idempotência</a></li>
+        <li><a href="#eventos" data-route="eventos">Eventos</a></li>
+        <li><a href="#dlq-reconciliacao" data-route="dlq-reconciliacao">DLQ e reconciliação</a></li>
+        <li><a href="#arquitetura" data-route="arquitetura">Arquitetura</a></li>
+        <li><a href="#guia" data-route="guia">Guia de uso</a></li>
+      </ul>
+    </nav>
+    <div class="sidebar-foot">
+      <p><strong>Ambiente:</strong> simulação local no navegador</p>
+      <p>Nenhuma chamada de rede é feita. Recarregar a página restaura os dados iniciais.</p>
+    </div>
+  </aside>
+
+  <main class="main" id="conteudo" tabindex="-1">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Event-Driven Payment Engine · Java 21 · Spring Boot · Kafka (Redpanda) · PostgreSQL</p>
+        <h1 id="page-title">Visão geral</h1>
+      </div>
+      <p class="honesty" role="note">Simulação com dados sintéticos.<br>Sem telemetria ao vivo.</p>
+    </header>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <!-- VISÃO GERAL -->
+    <section class="view" id="view-visao-geral" aria-labelledby="page-title">
+      <div class="kpi-grid" id="kpis"></div>
+      <div class="grid-2">
+        <article class="panel">
+          <div class="panel-head"><h2>Pagamentos recentes (simulados)</h2><a href="#novo-pagamento">Novo pagamento →</a></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Pagamento</th><th>Cliente</th><th class="num">Valor</th><th>Status</th><th>Retries</th></tr></thead>
+            <tbody id="recent-body"></tbody>
+          </table></div>
+          <p class="hint">Selecione um pagamento para abrir o detalhe e a timeline.</p>
+        </article>
+        <article class="panel">
+          <div class="panel-head"><h2>Distribuição por status</h2><span class="tag">base local</span></div>
+          <div id="status-bars"></div>
+          <hr>
+          <h3>Leitura rápida</h3>
+          <ul class="plain-list">
+            <li><strong>Ingestão:</strong> aceite assíncrono (HTTP 202 no backend real).</li>
+            <li><strong>Regra antifraude:</strong> valores acima de R$ 5.000,00 são recusados.</li>
+            <li><strong>Falha transitória:</strong> até 3 retries com backoff, depois DLQ.</li>
+            <li><strong>Idempotência:</strong> mesma chave retorna o pagamento original.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- NOVO PAGAMENTO -->
+    <section class="view" id="view-novo-pagamento" hidden>
+      <div class="grid-2">
+        <article class="panel">
+          <h2>Criar pagamento simulado</h2>
+          <p class="hint">O formulário aplica localmente as mesmas regras descritas para o backend. Nenhum dado sai do navegador.</p>
+          <form id="pay-form">
+            <label>Cliente (sintético)
+              <input name="customer" value="cust_demo_042" required autocomplete="off">
+            </label>
+            <label>Valor (R$)
+              <input name="amount" type="number" min="0.01" step="0.01" value="189.90" required>
+            </label>
+            <label>Método
+              <select name="method">
+                <option value="CREDIT_CARD">Cartão de crédito (mascarado)</option>
+                <option value="PIX">Pix</option>
+                <option value="BOLETO">Boleto</option>
+              </select>
+            </label>
+            <label>Condição simulada do gateway
+              <select name="condition">
+                <option value="normal">Normal</option>
+                <option value="insufficient">Saldo / limite insuficiente</option>
+                <option value="timeout">Timeout transitório (retries → DLQ)</option>
+              </select>
+            </label>
+            <label>Idempotency-Key
+              <input name="idem" id="idem-input" value="pay_req_demo_1001" required autocomplete="off">
+            </label>
+            <div class="btn-row">
+              <button class="btn primary" type="submit">Enviar pagamento</button>
+              <button class="btn" type="button" id="new-key">Gerar nova chave</button>
+            </div>
+          </form>
+          <div id="form-result" aria-live="polite"></div>
+        </article>
+        <article class="panel">
+          <h2>Cenários em um clique</h2>
+          <p class="hint">Cada cenário adiciona registros à simulação local e atualiza visão geral, eventos, antifraude, idempotência e DLQ.</p>
+          <div class="scenario-list">
+            <button class="scenario" data-scenario="approved"><strong>Aprovação</strong><span>R$ 189,90 · fluxo normal até APPROVED</span></button>
+            <button class="scenario" data-scenario="antifraud"><strong>Antifraude</strong><span>R$ 7.450,00 · acima de R$ 5.000,00 → REJECTED_ANTIFRAUD</span></button>
+            <button class="scenario" data-scenario="insufficient"><strong>Saldo insuficiente</strong><span>R$ 320,00 · REJECTED_INSUFFICIENT_FUNDS</span></button>
+            <button class="scenario" data-scenario="timeout"><strong>Timeout com retries / DLQ</strong><span>3 tentativas com backoff → FAILED_SENT_TO_DLQ</span></button>
+            <button class="scenario" data-scenario="idempotent"><strong>Idempotência</strong><span>Mesma chave enviada duas vezes · sem duplicar cobrança</span></button>
+            <button class="scenario" data-scenario="burst"><strong>Rajada de pagamentos</strong><span>12 pagamentos sintéticos de uma vez</span></button>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- DETALHE -->
+    <section class="view" id="view-detalhe" hidden>
+      <div class="grid-detail">
+        <article class="panel">
+          <h2 id="detail-title">Pagamento</h2>
+          <dl class="detail-grid" id="detail-grid"></dl>
+          <div class="btn-row">
+            <a class="btn" href="#eventos">Ver eventos</a>
+            <a class="btn" href="#dlq-reconciliacao">Consultar na reconciliação</a>
+          </div>
+        </article>
+        <article class="panel">
+          <h2>Timeline do processamento</h2>
+          <p class="hint">Sequência simulada, derivada do status final. Horários relativos ilustrativos.</p>
+          <ol class="timeline" id="timeline"></ol>
+        </article>
+      </div>
+      <article class="panel">
+        <h2>Selecionar outro pagamento</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Pagamento</th><th>Cliente</th><th class="num">Valor</th><th>Status</th><th>Chave de idempotência</th></tr></thead>
+          <tbody id="detail-list-body"></tbody>
+        </table></div>
+      </article>
+    </section>
+
+    <!-- ANTIFRAUDE + IDEMPOTÊNCIA -->
+    <section class="view" id="view-antifraude-idempotencia" hidden>
+      <div class="grid-2">
+        <article class="panel">
+          <div class="panel-head"><h2>Antifraude</h2><span class="tag warn" id="antifraud-count"></span></div>
+          <p>Regra demonstrada: <strong>valor &gt; R$ 5.000,00</strong> → <code>REJECTED_ANTIFRAUD</code>, antes de qualquer tentativa de cobrança.</p>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Pagamento</th><th class="num">Valor</th><th>Motivo</th></tr></thead>
+            <tbody id="antifraud-body"></tbody>
+          </table></div>
+          <button class="btn" data-scenario="antifraud">Simular novo bloqueio antifraude</button>
+        </article>
+        <article class="panel">
+          <div class="panel-head"><h2>Idempotência</h2><span class="tag ok" id="idem-count"></span></div>
+          <p>Reenvio com a mesma <code>Idempotency-Key</code> retorna o pagamento original: sem nova cobrança e sem republicar evento.</p>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Chave</th><th>Pagamento original</th><th>Reenvios contidos</th></tr></thead>
+            <tbody id="idem-body"></tbody>
+          </table></div>
+          <button class="btn" data-scenario="idempotent">Simular reenvio com a mesma chave</button>
+        </article>
+      </div>
+      <article class="panel">
+        <h2>Como as duas proteções se combinam</h2>
+        <ol class="steps">
+          <li><strong>Ingestão</strong> valida o payload e consulta a chave de idempotência.</li>
+          <li>Chave já vista → devolve o registro original (duplicidade contida).</li>
+          <li>Chave nova → persiste <code>PROCESSING</code>, publica em <code>payments.v1</code> e responde 202.</li>
+          <li><strong>Consumer</strong> aplica antifraude e saldo/limite antes de aprovar.</li>
+        </ol>
+      </article>
+    </section>
+
+    <!-- EVENTOS -->
+    <section class="view" id="view-eventos" hidden>
+      <article class="panel">
+        <div class="panel-head"><h2>Eventos da simulação</h2><span class="tag">tópicos ilustrativos</span></div>
+        <p class="hint">Offsets e horários são sintéticos e locais. No backend real, os tópicos são <code>payments.v1</code> e <code>payments.dlq</code> (Kafka/Redpanda).</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Offset</th><th>Tópico</th><th>Evento</th><th>Pagamento</th><th>Detalhe</th></tr></thead>
+          <tbody id="events-body"></tbody>
+        </table></div>
+      </article>
+    </section>
+
+    <!-- DLQ + RECONCILIAÇÃO -->
+    <section class="view" id="view-dlq-reconciliacao" hidden>
+      <div class="grid-2">
+        <article class="panel">
+          <div class="panel-head"><h2>DLQ e reprocessamento</h2><span class="tag warn" id="dlq-count"></span></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Pagamento</th><th class="num">Valor</th><th>Tentativas</th><th>Estado</th></tr></thead>
+            <tbody id="dlq-body"></tbody>
+          </table></div>
+          <form id="dlq-form">
+            <label>Registro da DLQ
+              <select name="dlqId" id="dlq-select"></select>
+            </label>
+            <label>Ator (auditoria da simulação)
+              <input name="actor" value="operador.demo" required autocomplete="off">
+            </label>
+            <label>Motivo do reprocessamento
+              <input name="reason" value="Gateway normalizado após timeout" required autocomplete="off">
+            </label>
+            <button class="btn primary" type="submit">Reprocessar (simulação local)</button>
+          </form>
+          <p class="hint">Reprocessar aqui apenas altera o estado local e grava a auditoria abaixo. Nada é enviado a um backend.</p>
+          <h3>Auditoria de reprocessamentos</h3>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Horário</th><th>Pagamento</th><th>Ator</th><th>Motivo</th><th>Resultado</th></tr></thead>
+            <tbody id="audit-body"></tbody>
+          </table></div>
+        </article>
+        <article class="panel">
+          <h2>Reconciliação e consulta</h2>
+          <div id="recon-summary"></div>
+          <hr>
+          <h3>Consultar por paymentId</h3>
+          <form id="lookup-form">
+            <label>paymentId
+              <input name="paymentId" id="lookup-input" value="pay_demo_7f3a91" required autocomplete="off">
+            </label>
+            <div class="btn-row">
+              <button class="btn primary" type="submit">Consultar</button>
+              <button class="btn" type="button" id="lookup-missing">Testar ID inexistente (404 simulado)</button>
+            </div>
+          </form>
+          <div id="lookup-result" aria-live="polite"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ARQUITETURA -->
+    <section class="view" id="view-arquitetura" hidden>
+      <article class="panel">
+        <h2>Fluxo do backend (referência)</h2>
+        <p class="hint">Diagrama descritivo do sistema real. Este frontend não está conectado a ele.</p>
+        <div class="arch" role="img" aria-label="Cliente envia pagamento para a API de ingestão, que verifica idempotência, persiste no PostgreSQL, publica no Kafka payments.v1; o consumer aplica antifraude e saldo, aprova ou rejeita, e falhas transitórias passam por retries até a DLQ.">
+          <div class="arch-box"><strong>Cliente</strong><span>POST /api/v1/payments<br>Idempotency-Key</span></div>
+          <div class="arch-arrow" aria-hidden="true">→</div>
+          <div class="arch-box"><strong>API de ingestão</strong><span>Spring Boot 3 · HTTP 202<br>valida e persiste PROCESSING</span></div>
+          <div class="arch-arrow" aria-hidden="true">→</div>
+          <div class="arch-box"><strong>Kafka / Redpanda</strong><span>tópico payments.v1</span></div>
+          <div class="arch-arrow" aria-hidden="true">→</div>
+          <div class="arch-box"><strong>Consumer</strong><span>antifraude · saldo/limite<br>aprovação ou rejeição</span></div>
+          <div class="arch-arrow" aria-hidden="true">→</div>
+          <div class="arch-box"><strong>PostgreSQL</strong><span>pagamentos · idempotência<br>registros de DLQ</span></div>
+        </div>
+        <p class="arch-note">Falha transitória no gateway → retry com backoff exponencial (até 3x) → <code>payments.dlq</code> com payload retido para auditoria.</p>
+      </article>
+      <div class="grid-2">
+        <article class="panel">
+          <h2>Stack do backend</h2>
+          <ul class="plain-list">
+            <li>Java 21 · Spring Boot 3.3 (Web, Data JPA, Kafka, Validation, Actuator)</li>
+            <li>Apache Kafka via Redpanda · PostgreSQL 16</li>
+            <li>OpenAPI / Swagger UI · Docker Compose</li>
+            <li>Cartão sempre mascarado (<code>**** **** **** 3456</code>)</li>
+          </ul>
+        </article>
+        <article class="panel">
+          <h2>Endpoints de referência</h2>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Método</th><th>Rota</th><th>Uso</th></tr></thead>
+            <tbody>
+              <tr><td><code>POST</code></td><td><code>/api/v1/payments</code></td><td>Ingestão assíncrona (202)</td></tr>
+              <tr><td><code>GET</code></td><td><code>/api/v1/payments/{id}</code></td><td>Consulta de status</td></tr>
+              <tr><td><code>POST</code></td><td><code>/api/v1/payments/simulate/preset/timeout-dlq</code></td><td>Preset de timeout/DLQ</td></tr>
+            </tbody>
+          </table></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- GUIA -->
+    <section class="view" id="view-guia" hidden>
+      <div class="grid-2">
+        <article class="panel">
+          <h2>Como usar esta demonstração</h2>
+          <ol class="steps">
+            <li>Comece pela <a href="#visao-geral">visão geral</a> e selecione um pagamento.</li>
+            <li>Em <a href="#novo-pagamento">novo pagamento</a>, rode os cenários em um clique ou envie o formulário.</li>
+            <li>Acompanhe o efeito em <a href="#eventos">eventos</a>, <a href="#antifraude-idempotencia">antifraude/idempotência</a> e <a href="#dlq-reconciliacao">DLQ/reconciliação</a>.</li>
+            <li>Reprocesse um registro da DLQ informando ator e motivo; confira a auditoria.</li>
+            <li>Consulte um <code>paymentId</code> existente e um inexistente (404 simulado).</li>
+          </ol>
+        </article>
+        <article class="panel">
+          <h2>Limitações honestas</h2>
+          <ul class="plain-list">
+            <li>Sem backend conectado: nenhuma chamada de rede, nenhuma telemetria ao vivo.</li>
+            <li>Todos os clientes, valores, offsets e horários são sintéticos.</li>
+            <li>O estado vive só na memória da página; recarregar restaura o início.</li>
+            <li>As regras reproduzem o comportamento descrito do backend, sem substituí-lo.</li>
+          </ul>
+          <h3>Rotas diretas (hash)</h3>
+          <p class="mono-links">
+            <a href="#visao-geral">#visao-geral</a> · <a href="#detalhe">#detalhe</a> ·
+            <a href="#antifraude-idempotencia">#antifraude-idempotencia</a> ·
+            <a href="#dlq-reconciliacao">#dlq-reconciliacao</a>
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <p>Event-Driven Payment Engine — demonstração interativa com dados sintéticos. Frontend estático, sem dependências externas.</p>
+    </footer>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

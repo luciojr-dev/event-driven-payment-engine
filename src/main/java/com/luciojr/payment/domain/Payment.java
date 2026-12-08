@@ -3,6 +3,8 @@ package com.luciojr.payment.domain;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Map;
+import java.util.Set;
 
 @Entity
 @Table(name = "payments", indexes = {
@@ -44,6 +46,16 @@ public class Payment {
     @Column(name = "retry_count", nullable = false)
     private int retryCount = 0;
 
+    @Column(name = "processing_cycle", nullable = false, columnDefinition = "integer not null default 0")
+    private int processingCycle = 0;
+
+    @Column(name = "decision_code", length = 64)
+    private String decisionCode;
+
+    @Version
+    @Column(name = "version", nullable = false, columnDefinition = "bigint not null default 0")
+    private long version;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -70,6 +82,43 @@ public class Payment {
     @PreUpdate
     public void preUpdate() {
         this.updatedAt = Instant.now();
+    }
+
+    private static final Map<PaymentStatus, Set<PaymentStatus>> ALLOWED_TRANSITIONS = Map.of(
+            PaymentStatus.PROCESSING, Set.of(
+                    PaymentStatus.APPROVED,
+                    PaymentStatus.REJECTED_ANTIFRAUD,
+                    PaymentStatus.REJECTED_INSUFFICIENT_FUNDS,
+                    PaymentStatus.FAILED_SENT_TO_DLQ),
+            PaymentStatus.FAILED_SENT_TO_DLQ, Set.of(PaymentStatus.PROCESSING),
+            PaymentStatus.APPROVED, Set.of(),
+            PaymentStatus.REJECTED_ANTIFRAUD, Set.of(),
+            PaymentStatus.REJECTED_INSUFFICIENT_FUNDS, Set.of()
+    );
+
+    public boolean isTerminal() {
+        return status == PaymentStatus.APPROVED
+                || status == PaymentStatus.REJECTED_ANTIFRAUD
+                || status == PaymentStatus.REJECTED_INSUFFICIENT_FUNDS;
+    }
+
+    public void transitionTo(PaymentStatus nextStatus) {
+        if (status == nextStatus) {
+            return;
+        }
+        if (!ALLOWED_TRANSITIONS.getOrDefault(status, Set.of()).contains(nextStatus)) {
+            throw new IllegalStateException(
+                    "Transição de pagamento inválida: " + status + " -> " + nextStatus);
+        }
+        this.status = nextStatus;
+    }
+
+    public void prepareForReplay() {
+        transitionTo(PaymentStatus.PROCESSING);
+        this.retryCount = 0;
+        this.processingCycle++;
+        this.decisionCode = "DLQ_REPLAY_REQUESTED";
+        this.statusReason = "Reprocessamento solicitado por operador; aguardando novo ciclo.";
     }
 
     // Getters and Setters
@@ -126,7 +175,11 @@ public class Payment {
     }
 
     public void setStatus(PaymentStatus status) {
-        this.status = status;
+        if (this.status == null) {
+            this.status = status;
+        } else {
+            transitionTo(status);
+        }
     }
 
     public String getMaskedCard() {
@@ -167,5 +220,21 @@ public class Payment {
 
     public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public int getProcessingCycle() {
+        return processingCycle;
+    }
+
+    public String getDecisionCode() {
+        return decisionCode;
+    }
+
+    public void setDecisionCode(String decisionCode) {
+        this.decisionCode = decisionCode;
+    }
+
+    public long getVersion() {
+        return version;
     }
 }

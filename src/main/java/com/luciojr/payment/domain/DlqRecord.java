@@ -26,6 +26,21 @@ public class DlqRecord {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "status", length = 32, nullable = false, columnDefinition = "varchar(32) not null default 'OPEN'")
+    private String status = "OPEN";
+
+    @Column(name = "replay_count", nullable = false, columnDefinition = "integer not null default 0")
+    private int replayCount = 0;
+
+    @Column(name = "last_replay_at")
+    private Instant lastReplayAt;
+
+    @Column(name = "last_replay_by", length = 128)
+    private String lastReplayBy;
+
+    @Column(name = "last_replay_reason", length = 512)
+    private String lastReplayReason;
+
     public DlqRecord() {
     }
 
@@ -60,4 +75,18 @@ public class DlqRecord {
     public Instant getCreatedAt() {
         return createdAt;
     }
+
+    public void markReplayRequested(String actor, String reason) {
+        this.status = "REPLAY_REQUESTED";
+        this.replayCount++;
+        this.lastReplayAt = Instant.now();
+        this.lastReplayBy = actor;
+        this.lastReplayReason = reason;
+    }
+
+    public String getStatus() { return status; }
+    public int getReplayCount() { return replayCount; }
+    public Instant getLastReplayAt() { return lastReplayAt; }
+    public String getLastReplayBy() { return lastReplayBy; }
+    public String getLastReplayReason() { return lastReplayReason; }
 }

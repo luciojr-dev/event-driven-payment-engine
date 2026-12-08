@@ -17,6 +17,9 @@ public class IdempotencyRecord {
     @Column(name = "response_status_code", nullable = false)
     private int responseStatusCode;
 
+    @Column(name = "request_fingerprint", length = 64)
+    private String requestFingerprint;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -24,9 +27,15 @@ public class IdempotencyRecord {
     }
 
     public IdempotencyRecord(String idempotencyKey, String paymentId, int responseStatusCode) {
+        this(idempotencyKey, paymentId, responseStatusCode, null);
+    }
+
+    public IdempotencyRecord(String idempotencyKey, String paymentId, int responseStatusCode,
+                             String requestFingerprint) {
         this.idempotencyKey = idempotencyKey;
         this.paymentId = paymentId;
         this.responseStatusCode = responseStatusCode;
+        this.requestFingerprint = requestFingerprint;
         this.createdAt = Instant.now();
     }
 
@@ -60,5 +69,13 @@ public class IdempotencyRecord {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public String getRequestFingerprint() {
+        return requestFingerprint;
+    }
+
+    public void setRequestFingerprint(String requestFingerprint) {
+        this.requestFingerprint = requestFingerprint;
     }
 }

@@ -3,76 +3,93 @@ package com.luciojr.payment.service;
 import com.luciojr.payment.domain.Payment;
 import com.luciojr.payment.domain.PaymentStatus;
 import com.luciojr.payment.event.PaymentEvent;
+import com.luciojr.payment.observability.PaymentMetrics;
 import com.luciojr.payment.repository.PaymentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.math.BigDecimal;
 
 @Service
 public class PaymentProcessorService {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentProcessorService.class);
-    private static final BigDecimal ANTIFRAUD_THRESHOLD = new BigDecimal("5000.00");
-    private static final BigDecimal SIMULATED_TIMEOUT_AMOUNT = new BigDecimal("999.99");
-    private static final BigDecimal SIMULATED_INSUFFICIENT_FUNDS_AMOUNT = new BigDecimal("404.00");
 
     private final PaymentRepository paymentRepository;
+    private final AntifraudService antifraudService;
+    private final SimulatedGatewayService gatewayService;
+    private final PaymentMetrics metrics;
 
-    public PaymentProcessorService(PaymentRepository paymentRepository) {
+    public PaymentProcessorService(PaymentRepository paymentRepository,
+                                   AntifraudService antifraudService,
+                                   SimulatedGatewayService gatewayService,
+                                   PaymentMetrics metrics) {
         this.paymentRepository = paymentRepository;
+        this.antifraudService = antifraudService;
+        this.gatewayService = gatewayService;
+        this.metrics = metrics;
     }
 
-    @Transactional
+    /**
+     * Sem uma transação envolvente de propósito: quando o gateway sintético
+     * lança timeout, o incremento de retry precisa permanecer persistido.
+     * Cada save do repositório usa sua própria transação.
+     */
     public void processEvent(PaymentEvent event) {
-        log.info("[Processor] Iniciando analise e liquidacao do pagamento {}: valor={}",
-                event.paymentId(), event.amount());
-
         Payment payment = paymentRepository.findById(event.paymentId())
-                .orElseThrow(() -> new IllegalStateException("Pagamento nao encontrado: " + event.paymentId()));
+                .orElseThrow(() -> new IllegalStateException("Pagamento não encontrado: " + event.paymentId()));
 
-        // Cenário 1: Simulação de Timeout de Rede / Gateway Inoperante (Dispara Retry & DLQ)
-        if (event.amount().compareTo(SIMULATED_TIMEOUT_AMOUNT) == 0) {
-            log.error("[Processor] Gateway da adquirente retornou TIMEOUT na transacao {} (Simulando instabilidade)", event.paymentId());
+        if (payment.isTerminal() || payment.getStatus() == PaymentStatus.FAILED_SENT_TO_DLQ) {
+            log.info("[Processor] Evento duplicado/tardio ignorado paymentId={} status={}",
+                    payment.getId(), payment.getStatus());
+            return;
+        }
+
+        AntifraudService.Decision decision = antifraudService.evaluate(payment);
+        if (decision.rejected()) {
+            payment.transitionTo(PaymentStatus.REJECTED_ANTIFRAUD);
+            payment.setDecisionCode(decision.code());
+            payment.setStatusReason(decision.explanation());
+            paymentRepository.save(payment);
+            metrics.rejected();
+            log.warn("[Processor] Antifraude rejeitou paymentId={} code={}", payment.getId(), decision.code());
+            return;
+        }
+
+        try {
+            SimulatedGatewayService.Outcome outcome = gatewayService.authorize(payment);
+            if (outcome == SimulatedGatewayService.Outcome.INSUFFICIENT_FUNDS) {
+                payment.transitionTo(PaymentStatus.REJECTED_INSUFFICIENT_FUNDS);
+                payment.setDecisionCode("INSUFFICIENT_FUNDS");
+                payment.setStatusReason("Gateway sintético recusou por saldo/limite insuficiente.");
+                paymentRepository.save(payment);
+                metrics.rejected();
+                return;
+            }
+        } catch (GatewayTimeoutException ex) {
             payment.setRetryCount(payment.getRetryCount() + 1);
+            payment.setDecisionCode("GATEWAY_TIMEOUT");
+            payment.setStatusReason("Timeout sintético do gateway; retry agendado pela outbox.");
             paymentRepository.save(payment);
-            throw new GatewayTimeoutException("Timeout de comunicacao com a adquirente para o pagamento " + event.paymentId());
+            throw ex;
         }
 
-        // Cenário 2: Motor Antifraude
-        if (event.amount().compareTo(ANTIFRAUD_THRESHOLD) > 0) {
-            log.warn("[Processor] Pagamento {} REJEITADO por risco de fraude (valor acima de R$ 5.000)", event.paymentId());
-            payment.setStatus(PaymentStatus.REJECTED_ANTIFRAUD);
-            payment.setStatusReason("Transação reprovada pela política de controle de riscos e antifraude.");
-            paymentRepository.save(payment);
-            return;
-        }
-
-        // Cenário 3: Saldo Insuficiente
-        if (event.amount().compareTo(SIMULATED_INSUFFICIENT_FUNDS_AMOUNT) == 0
-                || event.customerId().toLowerCase().contains("insufficient")) {
-            log.warn("[Processor] Pagamento {} REJEITADO por saldo ou limite insuficiente", event.paymentId());
-            payment.setStatus(PaymentStatus.REJECTED_INSUFFICIENT_FUNDS);
-            payment.setStatusReason("Transação recusada pela instituição emissora: Limite/Saldo insuficiente.");
-            paymentRepository.save(payment);
-            return;
-        }
-
-        // Cenário 4: Aprovado com Sucesso
-        log.info("[Processor] Pagamento {} APROVADO com sucesso!", event.paymentId());
-        payment.setStatus(PaymentStatus.APPROVED);
-        payment.setStatusReason("Transação autorizada com sucesso pela adquirente.");
+        payment.transitionTo(PaymentStatus.APPROVED);
+        payment.setDecisionCode("APPROVED_SYNTHETIC_GATEWAY");
+        payment.setStatusReason("Aprovado pelo gateway sintético de demonstração.");
         paymentRepository.save(payment);
+        metrics.approved();
+        log.info("[Processor] Pagamento aprovado paymentId={}", payment.getId());
     }
 
-    @Transactional
     public void markAsDlq(String paymentId, String reason) {
         paymentRepository.findById(paymentId).ifPresent(payment -> {
-            payment.setStatus(PaymentStatus.FAILED_SENT_TO_DLQ);
-            payment.setStatusReason("Esgotadas tentativas de reprocessamento. Movido para Dead Letter Queue: " + reason);
-            paymentRepository.save(payment);
+            if (payment.getStatus() == PaymentStatus.PROCESSING) {
+                payment.transitionTo(PaymentStatus.FAILED_SENT_TO_DLQ);
+                payment.setDecisionCode("RETRIES_EXHAUSTED");
+                payment.setStatusReason("Tentativas esgotadas; evento registrado na DLQ: " + reason);
+                paymentRepository.save(payment);
+                metrics.sentToDlq();
+            }
         });
     }
 }

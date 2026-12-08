@@ -1,5 +1,6 @@
 package com.luciojr.payment.controller;
 
+import com.luciojr.payment.config.PaymentProperties;
 import com.luciojr.payment.domain.PaymentMethod;
 import com.luciojr.payment.dto.CardDTO;
 import com.luciojr.payment.dto.PaymentRequestDTO;
@@ -7,120 +8,114 @@ import com.luciojr.payment.dto.PaymentResponseDTO;
 import com.luciojr.payment.service.PaymentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
+/**
+ * Endpoints de demonstração. Exigem papel de operador e só funcionam quando
+ * {@code payment.simulation.enabled=true}. Todos os dados são sintéticos.
+ */
 @RestController
 @RequestMapping("/api/v1/payments/simulate")
-@Tag(name = "Simulation & Load Testing", description = "Gerador de massa de testes para simulação de cenários reais e concorrência")
-@CrossOrigin(origins = "*")
+@Tag(name = "Simulation", description = "Cenários sintéticos para demonstração local")
 public class SimulationController {
 
     private final PaymentService paymentService;
+    private final PaymentProperties properties;
 
-    public SimulationController(PaymentService paymentService) {
+    public SimulationController(PaymentService paymentService, PaymentProperties properties) {
         this.paymentService = paymentService;
+        this.properties = properties;
     }
 
     @PostMapping("/preset/{scenario}")
-    @Operation(summary = "Gerar transação de teste por cenário pré-configurado",
-               description = "Cenários: 'approve', 'antifraud', 'insufficient-funds', 'timeout-dlq', 'idempotent-repeat'")
+    @Operation(summary = "Gerar transação sintética por cenário",
+            description = "approve, antifraud, insufficient-funds, timeout-dlq ou idempotent-repeat")
     public ResponseEntity<Map<String, Object>> simulatePreset(@PathVariable String scenario) {
-        String idempotencyKey = "sim_" + UUID.randomUUID();
-        CardDTO defaultCard = new CardDTO("LUCIO JUNIOR", "4532117890123456", "12/28", "888");
-
-        PaymentRequestDTO request;
-
-        switch (scenario.toLowerCase()) {
-            case "antifraud" -> request = new PaymentRequestDTO(
-                    "cust_risk_high",
-                    new BigDecimal("8500.00"),
-                    "BRL",
-                    PaymentMethod.CREDIT_CARD,
-                    defaultCard
-            );
-            case "insufficient-funds" -> request = new PaymentRequestDTO(
-                    "cust_insufficient_balance",
-                    new BigDecimal("404.00"),
-                    "BRL",
-                    PaymentMethod.CREDIT_CARD,
-                    defaultCard
-            );
-            case "timeout-dlq" -> request = new PaymentRequestDTO(
-                    "cust_timeout_sim",
-                    new BigDecimal("999.99"),
-                    "BRL",
-                    PaymentMethod.CREDIT_CARD,
-                    defaultCard
-            );
-            case "idempotent-repeat" -> {
-                // Dispara a primeira requisicao
-                String fixedKey = "sim_idemp_test_" + System.currentTimeMillis();
-                request = new PaymentRequestDTO(
-                        "cust_idemp_user",
-                        new BigDecimal("120.00"),
-                        "BRL",
-                        PaymentMethod.CREDIT_CARD,
-                        defaultCard
-                );
-                PaymentResponseDTO firstCall = paymentService.processPayment(fixedKey, request);
-                // Dispara a segunda requisicao identica
-                PaymentResponseDTO secondCall = paymentService.processPayment(fixedKey, request);
-
-                Map<String, Object> result = new LinkedHashMap<>();
-                result.put("scenario", "idempotent-repeat");
-                result.put("testedKey", fixedKey);
-                result.put("firstCallResponse", firstCall);
-                result.put("secondCallResponse", secondCall);
-                result.put("observation", "A segunda requisição retornou o pagamento original sem duplicar registros no banco nem republicar no Kafka.");
-                return ResponseEntity.ok(result);
-            }
-            default -> request = new PaymentRequestDTO(
-                    "cust_approved_standard",
-                    new BigDecimal("189.90"),
-                    "BRL",
-                    PaymentMethod.CREDIT_CARD,
-                    defaultCard
-            );
+        ResponseEntity<Map<String, Object>> disabled = disabledResponse();
+        if (disabled != null) {
+            return disabled;
         }
 
-        PaymentResponseDTO response = paymentService.processPayment(idempotencyKey, request);
+        CardDTO syntheticCard = new CardDTO("CLIENTE DEMONSTRACAO", "4111111111111111", "12/30", "123");
+        String normalized = scenario.toLowerCase();
+        PaymentRequestDTO request = switch (normalized) {
+            case "approve" -> request("cust_demo_approved", "189.90", syntheticCard);
+            case "antifraud" -> request("cust_demo_risk", "8500.00", syntheticCard);
+            case "insufficient-funds" -> request("cust_demo_insufficient", "404.00", syntheticCard);
+            case "timeout-dlq" -> request("cust_demo_timeout", "999.99", syntheticCard);
+            case "idempotent-repeat" -> request("cust_demo_idempotent", "120.00", syntheticCard);
+            default -> throw new IllegalArgumentException("Cenário de simulação desconhecido: " + scenario);
+        };
 
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("scenario", scenario);
-        result.put("idempotencyKey", idempotencyKey);
-        result.put("paymentResponse", response);
+        result.put("scenario", normalized);
+        result.put("syntheticData", true);
+        if (normalized.equals("idempotent-repeat")) {
+            String fixedKey = "sim-idemp-" + UUID.randomUUID();
+            PaymentResponseDTO first = paymentService.processPayment(fixedKey, request);
+            PaymentResponseDTO second = paymentService.processPayment(fixedKey, request);
+            result.put("firstCallResponse", first);
+            result.put("secondCallResponse", second);
+            result.put("observation",
+                    "A segunda chamada retornou o mesmo paymentId sem criar outro pagamento ou evento.");
+            return ResponseEntity.ok(result);
+        }
+
+        result.put("paymentResponse",
+                paymentService.processPayment("sim-" + UUID.randomUUID(), request));
         return ResponseEntity.ok(result);
     }
 
     @PostMapping("/burst/{count}")
-    @Operation(summary = "Disparar rajada de testes simultâneos",
-               description = "Dispara N transações consecutivas para estressar a fila Kafka e demonstrar ingestão assíncrona.")
+    @Operation(summary = "Disparar rajada sintética limitada a 50 pagamentos")
     public ResponseEntity<Map<String, Object>> simulateBurst(@PathVariable int count) {
-        int safeCount = Math.min(Math.max(count, 1), 50);
-        List<PaymentResponseDTO> results = new ArrayList<>();
-        CardDTO defaultCard = new CardDTO("LUCIO JUNIOR", "4012001037144965", "08/29", "123");
-
-        for (int i = 1; i <= safeCount; i++) {
-            String key = "burst_" + UUID.randomUUID();
-            BigDecimal amount = new BigDecimal(50 + (i * 15)).setScale(2);
-            PaymentRequestDTO request = new PaymentRequestDTO(
-                    "cust_burst_" + i,
-                    amount,
-                    "BRL",
-                    (i % 3 == 0) ? PaymentMethod.PIX : PaymentMethod.CREDIT_CARD,
-                    defaultCard
-            );
-            results.add(paymentService.processPayment(key, request));
+        ResponseEntity<Map<String, Object>> disabled = disabledResponse();
+        if (disabled != null) {
+            return disabled;
         }
-
+        int safeCount = Math.min(Math.max(count, 1), 50);
+        CardDTO syntheticCard = new CardDTO("CLIENTE DEMONSTRACAO", "4111111111111111", "12/30", "123");
+        List<PaymentResponseDTO> results = new ArrayList<>();
+        for (int i = 1; i <= safeCount; i++) {
+            BigDecimal amount = BigDecimal.valueOf(50L + (i * 15L)).setScale(2);
+            PaymentMethod method = i % 3 == 0 ? PaymentMethod.PIX : PaymentMethod.CREDIT_CARD;
+            PaymentRequestDTO request = new PaymentRequestDTO(
+                    "cust_demo_burst_" + i, amount, "BRL", method,
+                    method == PaymentMethod.CREDIT_CARD ? syntheticCard : null);
+            results.add(paymentService.processPayment("burst-" + UUID.randomUUID(), request));
+        }
         Map<String, Object> response = new LinkedHashMap<>();
+        response.put("syntheticData", true);
         response.put("totalDispatched", safeCount);
-        response.put("message", "Todas as transações foram enfileiradas com sucesso no Kafka.");
+        response.put("message", "Pagamentos sintéticos registrados na outbox para publicação assíncrona.");
         response.put("items", results);
         return ResponseEntity.ok(response);
+    }
+
+    private PaymentRequestDTO request(String customerId, String amount, CardDTO card) {
+        return new PaymentRequestDTO(customerId, new BigDecimal(amount), "BRL",
+                PaymentMethod.CREDIT_CARD, card);
+    }
+
+    private ResponseEntity<Map<String, Object>> disabledResponse() {
+        if (properties.simulation() != null && properties.simulation().enabled()) {
+            return null;
+        }
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                "status", 403,
+                "error", "Forbidden",
+                "message", "Simulações estão desabilitadas neste ambiente."));
     }
 }

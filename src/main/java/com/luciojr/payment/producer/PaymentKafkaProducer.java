@@ -1,5 +1,6 @@
 package com.luciojr.payment.producer;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.luciojr.payment.config.KafkaConfig;
 import com.luciojr.payment.event.PaymentDlqEvent;
@@ -7,7 +8,10 @@ import com.luciojr.payment.event.PaymentEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
 import org.springframework.stereotype.Component;
+
+import java.util.concurrent.CompletableFuture;
 
 @Component
 public class PaymentKafkaProducer {
@@ -22,42 +26,37 @@ public class PaymentKafkaProducer {
         this.objectMapper = objectMapper;
     }
 
-    public void publishPaymentEvent(PaymentEvent event) {
-        log.info("[KafkaProducer] Publicando evento de pagamento no topico {}: paymentId={}, amount={}",
-                KafkaConfig.PAYMENTS_TOPIC, event.paymentId(), event.amount());
+    public CompletableFuture<SendResult<String, String>> publish(String topic, String key, String payload) {
+        return kafkaTemplate.send(topic, key, payload);
+    }
 
+    public void publishPaymentEvent(PaymentEvent event) {
         try {
             String json = objectMapper.writeValueAsString(event);
-            kafkaTemplate.send(KafkaConfig.PAYMENTS_TOPIC, event.paymentId(), json)
+            publish(KafkaConfig.PAYMENTS_TOPIC, event.paymentId(), json)
                     .whenComplete((result, ex) -> {
                         if (ex != null) {
-                            log.error("[KafkaProducer] Falha ao enviar evento para o Kafka: {}", ex.getMessage());
-                        } else {
-                            log.info("[KafkaProducer] Evento enviado com sucesso! Offset: {}",
-                                    result.getRecordMetadata().offset());
+                            log.error("[KafkaProducer] Falha ao enviar evento paymentId={}: {}",
+                                    event.paymentId(), ex.getMessage());
                         }
                     });
-        } catch (Exception e) {
-            log.error("[KafkaProducer] Erro ao serializar evento: {}", e.getMessage());
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Falha ao serializar evento de pagamento", e);
         }
     }
 
     public void publishToDlq(PaymentDlqEvent dlqEvent) {
-        log.warn("[KafkaProducer] Enviando mensagem para a Dead Letter Queue (DLQ) {}: paymentId={}, reason={}",
-                KafkaConfig.PAYMENTS_DLQ_TOPIC, dlqEvent.paymentId(), dlqEvent.reason());
-
         try {
             String json = objectMapper.writeValueAsString(dlqEvent);
-            kafkaTemplate.send(KafkaConfig.PAYMENTS_DLQ_TOPIC, dlqEvent.paymentId(), json)
+            publish(KafkaConfig.PAYMENTS_DLQ_TOPIC, dlqEvent.paymentId(), json)
                     .whenComplete((result, ex) -> {
                         if (ex != null) {
-                            log.error("[KafkaProducer] Erro critico ao enviar para DLQ: {}", ex.getMessage());
-                        } else {
-                            log.info("[KafkaProducer] Mensagem persistida na DLQ com sucesso.");
+                            log.error("[KafkaProducer] Falha ao enviar DLQ paymentId={}: {}",
+                                    dlqEvent.paymentId(), ex.getMessage());
                         }
                     });
-        } catch (Exception e) {
-            log.error("[KafkaProducer] Erro ao serializar evento DLQ: {}", e.getMessage());
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Falha ao serializar evento DLQ", e);
         }
     }
 }

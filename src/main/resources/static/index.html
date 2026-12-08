@@ -172,7 +172,7 @@
   <header>
     <div>
       <h1>Event-Driven Payment Engine</h1>
-      <div class="subtitle">Processador de Pagamentos Assíncrono | Java 21, Kafka, PostgreSQL & DLQ</div>
+      <div class="subtitle">Demonstração local com gateway sintético | Java 21, Kafka, PostgreSQL, outbox & DLQ</div>
     </div>
     <div class="header-links">
       <a href="/swagger-ui.html" target="_blank">Swagger API Docs</a>
@@ -269,7 +269,7 @@
       try {
         const res = await fetch(`/api/v1/payments/simulate/burst/${count}`, { method: 'POST' });
         const data = await res.json();
-        log(`Rajada concluída! ${data.totalDispatched} mensagens enfileiradas no Kafka.`);
+        log(`Rajada concluída! ${data.totalDispatched} pagamentos registrados na outbox.`);
         setTimeout(fetchPayments, 1200);
       } catch (err) {
         log(`ERRO: ${err.message}`);
@@ -280,10 +280,12 @@
       try {
         const res = await fetch('/api/v1/payments');
         if (!res.ok) return;
-        const payments = await res.json();
+        const page = await res.json();
+        const payments = page.content || [];
 
         const dlqRes = await fetch('/api/v1/payments/dlq');
-        const dlqs = dlqRes.ok ? await dlqRes.json() : [];
+        const dlqPage = dlqRes.ok ? await dlqRes.json() : { content: [] };
+        const dlqs = dlqPage.content || [];
 
         // Update KPIs
         document.getElementById("kpi-total").innerText = payments.length;
@@ -294,7 +296,7 @@
         const tbody = document.getElementById("payments-tbody");
         if (payments.length === 0) return;
 
-        tbody.innerHTML = payments.reverse().map(p => {
+        tbody.innerHTML = payments.map(p => {
           let badgeClass = 'badge-processing';
           if (p.status === 'APPROVED') badgeClass = 'badge-approved';
           else if (p.status.startsWith('REJECTED')) badgeClass = 'badge-rejected';
@@ -302,7 +304,7 @@
 
           return `
             <tr>
-              <td><code>${p.id}</code></td>
+              <td><code>${p.paymentId}</code></td>
               <td>${p.customerId}</td>
               <td><strong>${p.currency} ${Number(p.amount).toFixed(2)}</strong></td>
               <td>${p.paymentMethod}</td>

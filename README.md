@@ -28,6 +28,8 @@ O projeto organiza esse fluxo em etapas observáveis:
 
 A pasta [`frontend/`](frontend/) contém uma interface estática, sem chaves de API e sem dependências pagas, preparada para publicação futura em hospedagem estática como a Vercel. Ela usa dados sintéticos no navegador e **não** está conectada ao backend Java.
 
+Para revisar os cenários passo a passo, veja o [guia de uso](docs/user-guide.md).
+
 ### Visão geral
 
 ![Visão geral da console operacional](docs/images/01-visao-geral.png)

@@ -1,6 +1,6 @@
-# Frontend — Demonstração interativa
+# Motor de Pagamentos — Frontend da demonstração
 
-Página estática e minimalista do Event-Driven Payment Engine: `index.html`, `styles.css` e `app.js`, sem dependências, sem CDN e sem chaves de API.
+*Processamento assíncrono orientado a eventos.* Página estática e minimalista do Motor de Pagamentos (o repositório mantém o nome técnico original, `event-driven-payment-engine`, para preservar os links): `index.html`, `styles.css` e `app.js`, sem dependências, sem CDN e sem chaves de API.
 
 > **Pagamentos que não cobram duas vezes — mesmo quando tudo falha.**
 > Demonstração com dados sintéticos, sem backend conectado e sem movimentação de dinheiro real. Nenhuma chamada de rede é feita; o estado vive apenas na memória da página e recarregar restaura o início.

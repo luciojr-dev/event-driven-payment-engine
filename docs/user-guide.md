@@ -1,4 +1,6 @@
-# Guia de uso — Event-Driven Payment Engine
+# Guia de uso — Motor de Pagamentos
+
+*Processamento assíncrono orientado a eventos.* O repositório mantém o nome técnico original (`event-driven-payment-engine`) para preservar os links; **Motor de Pagamentos** é o nome de exibição.
 
 Este guia explica como revisar a demonstração, executar os cenários e entender o que cada resultado significa.
 

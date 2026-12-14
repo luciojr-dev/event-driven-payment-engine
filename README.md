@@ -1,10 +1,14 @@
-# Event-Driven Payment Engine
+# Motor de Pagamentos
+
+*Processamento assíncrono orientado a eventos*
 
 **Pagamentos que não cobram duas vezes — mesmo quando tudo falha.**
 
-Um motor de pagamentos assíncrono que recebe o pedido uma única vez, processa por eventos e, quando o gateway falha, tenta de novo com calma — sem perder o pagamento e sem duplicar a cobrança. Cada decisão fica registrada e explicável.
+Projeto-vitrine de conhecimento sobre processamento de pagamento: um motor de pagamentos assíncrono que recebe o pedido uma única vez, processa por eventos e, quando o gateway falha, tenta de novo com calma — sem perder o pagamento e sem duplicar a cobrança. Cada decisão fica registrada e explicável.
 
-> **Escopo honesto:** projeto de portfólio/demonstração com dados sintéticos. O gateway é simulado; nenhuma adquirente, banco ou cliente real é acessado e nenhum dinheiro se move. A página em `frontend/` é uma demonstração interativa local, sem backend conectado. O backend, quando executado com Docker Compose, usa PostgreSQL e Redpanda reais no ambiente de desenvolvimento.
+> **Escopo honesto:** projeto de portfólio/demonstração com dados sintéticos, feito para mostrar conhecimento — não é um produto para escalar nem para uso com clientes. O gateway é simulado; nenhuma adquirente, banco ou cliente real é acessado e nenhum dinheiro se move. A página em `frontend/` é uma demonstração interativa local, sem backend conectado. O backend, quando executado com Docker Compose, usa PostgreSQL e Redpanda reais no ambiente de desenvolvimento.
+
+> O repositório mantém o nome técnico original (`event-driven-payment-engine`) para preservar os links existentes; **Motor de Pagamentos** é o nome de exibição do projeto.
 
 ## Como funciona, em 3 passos
 

@@ -1,23 +1,17 @@
-# Frontend — Console operacional (demonstração)
+# Frontend — Demonstração interativa
 
-Frontend estático do Event-Driven Payment Engine: `index.html`, `styles.css` e `app.js`, sem dependências, sem CDN e sem chaves de API.
+Página estática e minimalista do Event-Driven Payment Engine: `index.html`, `styles.css` e `app.js`, sem dependências, sem CDN e sem chaves de API.
 
-> **Demonstração interativa com dados sintéticos e sem backend conectado.** Nenhuma chamada de rede é feita e não há telemetria ao vivo. O estado vive apenas na memória da página; recarregar restaura os dados iniciais.
+> **Pagamentos que não cobram duas vezes — mesmo quando tudo falha.**
+> Demonstração com dados sintéticos, sem backend conectado e sem movimentação de dinheiro real. Nenhuma chamada de rede é feita; o estado vive apenas na memória da página e recarregar restaura o início.
 
 ## Como abrir
 
 Abra `index.html` no navegador ou sirva a pasta com qualquer servidor estático. Para publicação futura (ex.: Vercel), basta publicar esta pasta como site estático — não há etapa de build.
 
-## O que dá para testar
+## O que a página mostra
 
-- **Visão geral:** KPIs e distribuição por status da base sintética local.
-- **Novo pagamento:** formulário com as regras demonstradas e cenários em um clique — aprovação, antifraude (acima de R$ 5.000,00), saldo insuficiente, timeout com retries/DLQ, idempotência com a mesma chave e rajada de 12 pagamentos.
-- **Detalhe e timeline:** sequência simulada do processamento de cada pagamento.
-- **Antifraude e idempotência:** bloqueios e duplicidades contidas.
-- **Eventos:** log sintético dos tópicos `payments.v1` e `payments.dlq`.
-- **DLQ e reconciliação:** reprocessamento auditado na simulação local (ator, motivo e horário), resumo de reconciliação e consulta por `paymentId` com resultado e 404 simulado.
-- **Arquitetura e guia de uso:** fluxo do backend de referência e limitações da demonstração.
-
-## Rotas diretas (hash)
-
-`#visao-geral` · `#novo-pagamento` · `#detalhe` · `#antifraude-idempotencia` · `#eventos` · `#dlq-reconciliacao` · `#arquitetura` · `#guia`
+- **Abertura com contexto:** o problema em uma frase e o aviso honesto de demonstração.
+- **Como funciona em 3 passos:** receber uma vez só, processar por eventos, falhar sem perder nada.
+- **Demonstração guiada:** um cenário por vez — aprovação, antifraude (acima de R$ 5.000,00), saldo insuficiente, cobrança duplicada (idempotência), falha com retries → DLQ e rajada de pagamentos — com decisão explicada e linha do tempo.
+- **Detalhes técnicos sob demanda:** antifraude e idempotência, DLQ com reprocessamento auditado e reconciliação, eventos da sessão, arquitetura do backend e formulário para criar um pagamento manualmente.

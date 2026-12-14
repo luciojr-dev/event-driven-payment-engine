@@ -1,27 +1,20 @@
 # Guia de uso — Event-Driven Payment Engine
 
-Este guia explica como revisar a console, executar os cenários e entender o que cada resultado significa.
+Este guia explica como revisar a demonstração, executar os cenários e entender o que cada resultado significa.
 
-> A console em `frontend/` é uma **demonstração interativa com dados sintéticos**. Ela não está conectada ao backend Java, não movimenta dinheiro e não mostra telemetria ao vivo. O backend local usa PostgreSQL e Kafka/Redpanda, mas o gateway de pagamento continua sintético.
+> A página em `frontend/` é uma **demonstração interativa com dados sintéticos**. Ela não está conectada ao backend Java, não movimenta dinheiro e não mostra telemetria ao vivo. O backend local usa PostgreSQL e Kafka/Redpanda, mas o gateway de pagamento continua sintético.
 
-## 1. Visão geral
+## 1. Abertura e contexto
 
-![Visão geral da console](images/01-visao-geral.png)
+![Abertura da demonstração](images/01-visao-geral.png)
 
-Use a navegação lateral para alternar entre visão geral, novo pagamento, detalhe, antifraude/idempotência, eventos, DLQ/reconciliação, arquitetura e guia.
+A página abre com o problema em uma frase — **pagamentos que não cobram duas vezes, mesmo quando tudo falha** — seguida de "como funciona" em 3 passos: receber uma vez só (idempotência), processar por eventos (outbox + Kafka) e falhar sem perder nada (retries e DLQ).
 
-Na visão geral, observe:
-
-- quantidade de pagamentos sintéticos da sessão;
-- aprovados, rejeitados e itens em DLQ;
-- pagamentos recentes e seus estados;
-- atalhos para os cenários principais.
-
-Os números pertencem apenas à sessão da demonstração. Recarregar ou reiniciar a simulação pode alterar o conjunto exibido.
+Os números exibidos pertencem apenas à sessão da demonstração. Recarregar a página restaura o conjunto inicial.
 
 ## 2. Criar um pagamento
 
-Na área de novo pagamento:
+Na seção expansível **Criar um pagamento manualmente**, dentro de Detalhes técnicos:
 
 1. Informe um cliente sintético, por exemplo `cust_demo_001`.
 2. Informe o valor em BRL.
@@ -39,9 +32,9 @@ Estados possíveis:
 
 ## 3. Detalhe e timeline
 
-![Detalhe e timeline](images/02-detalhe-pagamento.png)
+![Demonstração guiada e timeline](images/02-detalhe-pagamento.png)
 
-Selecione um pagamento para ver:
+Na demonstração guiada, cada cenário mostra um pagamento por vez. Para ver:
 
 - identificador, cliente, valor, método e cartão mascarado;
 - status e motivo da decisão;
@@ -67,7 +60,7 @@ Execute o cenário de saldo insuficiente. O resultado esperado é `REJECTED_INSU
 
 ### Timeout, retries e DLQ
 
-Execute o cenário de timeout. A demonstração deve mostrar tentativas repetidas com backoff e, ao esgotar o limite, o envio para a DLQ. No backend, esses retries são agendados de forma durável na outbox; na console estática, a sequência é simulada no navegador.
+Execute o cenário de timeout. A demonstração deve mostrar tentativas repetidas com backoff e, ao esgotar o limite, o envio para a DLQ. No backend, esses retries são agendados de forma durável na outbox; na demonstração estática, a sequência é simulada no navegador.
 
 ### Idempotência
 
@@ -98,7 +91,7 @@ Quando um item estiver na DLQ:
 5. Solicite o reprocessamento.
 6. Acompanhe o novo ciclo e o registro de auditoria.
 
-Na console, o replay é simulado localmente. No backend, ele volta o pagamento para `PROCESSING`, incrementa o ciclo, grava ator/motivo/horário no registro da DLQ e cria um novo evento na outbox. Se a causa real persistir em um sistema de produção, o pagamento poderia voltar à DLQ; aqui, o gateway sintético modela recuperação após o primeiro ciclo.
+Na demonstração, o replay é simulado localmente. No backend, ele volta o pagamento para `PROCESSING`, incrementa o ciclo, grava ator/motivo/horário no registro da DLQ e cria um novo evento na outbox. Se a causa real persistir em um sistema de produção, o pagamento poderia voltar à DLQ; aqui, o gateway sintético modela recuperação após o primeiro ciclo.
 
 ## 7. Reconciliação operacional
 
@@ -140,7 +133,7 @@ Fora do ambiente local, configure chaves de cliente e operador e mantenha o aces
 
 ## 10. Roteiro de revisão em 10 minutos
 
-1. Visão geral: confirme o aviso de dados sintéticos.
+1. Abertura: leia o contexto e confirme o aviso de dados sintéticos.
 2. Aprovação: crie e abra a timeline.
 3. Antifraude: leia código e explicação.
 4. Idempotência: repita a mesma chave e confirme um único pagamento.
@@ -153,7 +146,7 @@ Fora do ambiente local, configure chaves de cliente e operador e mantenha o aces
 ## 11. Limitações que devem ficar claras na apresentação
 
 - Nenhum pagamento real é processado.
-- A console não está conectada ao backend.
+- A página não está conectada ao backend.
 - O gateway e os cenários são sintéticos.
 - Antifraude é regra simples, não inteligência de risco de produção.
 - Reconciliação é interna, não bancária.

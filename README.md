@@ -1,22 +1,18 @@
 # Event-Driven Payment Engine
 
-Demonstração tangível de um motor de pagamentos assíncrono em **Java 21 + Spring Boot**, com **PostgreSQL**, **Kafka/Redpanda**, **transactional outbox**, **idempotência**, **antifraude explicável**, **retries duráveis**, **DLQ com reprocessamento auditado** e uma **console operacional estática** para explorar os cenários.
+**Pagamentos que não cobram duas vezes — mesmo quando tudo falha.**
 
-> **Escopo honesto:** este é um projeto de portfólio/demonstração com dados sintéticos. O gateway de pagamento é simulado e nenhuma adquirente, banco ou cliente real é acessado. A console em `frontend/` também é uma demonstração interativa local, sem backend conectado. O backend local, quando executado com Docker Compose, usa PostgreSQL e Redpanda reais no ambiente de desenvolvimento.
+Um motor de pagamentos assíncrono que recebe o pedido uma única vez, processa por eventos e, quando o gateway falha, tenta de novo com calma — sem perder o pagamento e sem duplicar a cobrança. Cada decisão fica registrada e explicável.
 
-## Problema que o projeto demonstra
+> **Escopo honesto:** projeto de portfólio/demonstração com dados sintéticos. O gateway é simulado; nenhuma adquirente, banco ou cliente real é acessado e nenhum dinheiro se move. A página em `frontend/` é uma demonstração interativa local, sem backend conectado. O backend, quando executado com Docker Compose, usa PostgreSQL e Redpanda reais no ambiente de desenvolvimento.
 
-Em um checkout, repetir uma requisição não pode gerar duas cobranças; uma falha temporária do gateway não pode apagar o pagamento; e a equipe de operação precisa conseguir explicar por que um pagamento foi aprovado, rejeitado ou enviado para investigação.
+## Como funciona, em 3 passos
 
-O projeto organiza esse fluxo em etapas observáveis:
+1. **Recebe uma vez só** — cada pedido chega com uma `Idempotency-Key`; se a rede repetir a requisição, o sistema devolve o pagamento original em vez de cobrar de novo.
+2. **Processa por eventos** — pagamento, registro de idempotência e evento da outbox são gravados na mesma transação; um relay publica em `payments.v1` e o consumidor aplica antifraude explicável antes de chamar o gateway sintético.
+3. **Falha sem perder nada** — timeout gera retry durável com backoff; ao esgotar as tentativas, o pagamento vai para a DLQ e pode ser reprocessado com auditoria (ator, motivo e horário). A reconciliação operacional resume estados, valor aprovado, DLQ, outbox e pagamentos parados.
 
-1. A API recebe o pagamento com `Idempotency-Key`.
-2. Pagamento, registro de idempotência e evento da outbox são gravados na mesma transação.
-3. Um relay publica o evento no tópico `payments.v1`.
-4. O consumidor aplica antifraude explicável e chama o gateway sintético.
-5. Timeout gera retry durável com backoff; ao esgotar as tentativas, o pagamento vai para a DLQ.
-6. Um operador pode consultar a DLQ e solicitar reprocessamento informando ator e motivo.
-7. A reconciliação operacional resume estados, valor aprovado, DLQ, outbox e pagamentos parados.
+Stack: **Java 21 + Spring Boot**, **PostgreSQL**, **Kafka/Redpanda**, **transactional outbox**, **idempotência com fingerprint**, **antifraude explicável**, **retries duráveis** e **DLQ com reprocessamento auditado**.
 
 ## Para quem é
 
@@ -24,23 +20,23 @@ O projeto organiza esse fluxo em etapas observáveis:
 - **Operação financeira:** consulta de status, motivos de decisão, DLQ, replay auditado e resumo de reconciliação interna.
 - **Produto/demonstração:** cenários reproduzíveis de aprovação, antifraude, saldo insuficiente, timeout, duplicidade e rajada.
 
-## Console operacional
+## Demonstração interativa
 
-A pasta [`frontend/`](frontend/) contém uma interface estática, sem chaves de API e sem dependências pagas, preparada para publicação futura em hospedagem estática como a Vercel. Ela usa dados sintéticos no navegador e **não** está conectada ao backend Java.
+A pasta [`frontend/`](frontend/) contém uma página estática e minimalista, sem chaves de API e sem dependências pagas, preparada para publicação futura em hospedagem estática como a Vercel. Ela abre com o contexto do problema, explica o funcionamento em 3 passos e guia **um cenário por vez** (aprovação, antifraude, saldo insuficiente, cobrança duplicada, falha → DLQ e rajada); os detalhes técnicos ficam em seções expansíveis. Usa dados sintéticos no navegador e **não** está conectada ao backend Java.
 
 Para revisar os cenários passo a passo, veja o [guia de uso](docs/user-guide.md).
 
-### Visão geral
+### Abertura e contexto
 
-![Visão geral da console operacional](docs/images/01-visao-geral.png)
+![Abertura da demonstração com o problema em uma frase](docs/images/01-visao-geral.png)
 
-### Detalhe e timeline do pagamento
+### Demonstração guiada e timeline
 
-![Detalhe de um pagamento e sua timeline](docs/images/02-detalhe-pagamento.png)
+![Cenário guiado com decisão e linha do tempo](docs/images/02-detalhe-pagamento.png)
 
 ### Antifraude e idempotência
 
-![Cenários de antifraude e idempotência](docs/images/03-antifraude-idempotencia.png)
+![Detalhes de antifraude e idempotência](docs/images/03-antifraude-idempotencia.png)
 
 ### DLQ, reprocessamento e reconciliação
 
@@ -50,7 +46,7 @@ Para revisar os cenários passo a passo, veja o [guia de uso](docs/user-guide.md
 
 ```mermaid
 flowchart LR
-    Client[Cliente / console] -->|POST /api/v1/payments<br/>Idempotency-Key| API[Spring Boot API]
+    Client[Cliente] -->|POST /api/v1/payments<br/>Idempotency-Key| API[Spring Boot API]
     API -->|mesma transação| DB[(PostgreSQL)]
     DB --> Outbox[Transactional outbox]
     Outbox --> Relay[Outbox relay]
@@ -178,7 +174,7 @@ Com a simulação habilitada no ambiente local:
 | Idempotência | `POST /api/v1/payments/simulate/preset/idempotent-repeat` | Duas chamadas, um único `paymentId` |
 | Rajada | `POST /api/v1/payments/simulate/burst/10` | Até 50 pagamentos sintéticos registrados para processamento assíncrono |
 
-Na console estática, os mesmos cenários são simulados no navegador para facilitar a revisão visual sem subir a infraestrutura.
+Na demonstração estática, os mesmos cenários são simulados no navegador para facilitar a revisão visual sem subir a infraestrutura.
 
 ## Testes
 
@@ -196,12 +192,12 @@ A suíte unitária cobre criação com outbox, repetição idempotente, conflito
 - A reconciliação resume o banco interno; não concilia com extrato bancário ou relatório de adquirente.
 - O schema ainda pode ser criado/atualizado pelo Hibernate na demonstração. Produção deve usar migrações versionadas e `ddl-auto=validate`.
 - A outbox garante publicação posterior, mas a entrega continua at-least-once; consumidores precisam permanecer idempotentes.
-- A console em `frontend/` não está conectada ao backend e não representa telemetria ao vivo.
+- A página em `frontend/` não está conectada ao backend e não representa telemetria ao vivo.
 - Não há alegação de conformidade PCI DSS, LGPD, escala, latência ou uso por clientes reais.
 
 ## Roteiro rápido de demonstração
 
-1. Abra a visão geral e explique que os dados são sintéticos.
+1. Abra a demonstração, leia o contexto em uma frase e explique que os dados são sintéticos.
 2. Execute aprovação e abra o detalhe/timeline.
 3. Execute antifraude e mostre código e explicação da decisão.
 4. Execute idempotência duas vezes com a mesma chave e confirme um único pagamento.
